@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+.venv/
+*.pyc
+backend/workspaces/
+backend/.env
+
+# Node
+node_modules/
+frontend/dist/
+test/edge-cdp/
+
+# 系统
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,12 @@
+# Optional Windows desktop adapter. Install in the same backend virtualenv.
+pywinauto==0.6.9; sys_platform == "win32"
+pywin32>=308; sys_platform == "win32"
+psutil>=6.1; sys_platform == "win32"
+Pillow>=11.2; sys_platform == "win32"
+windows-capture==2.0.1; sys_platform == "win32"
+winrt-Windows.Media.Ocr==3.2.1; sys_platform == "win32"
+winrt-Windows.Globalization==3.2.1; sys_platform == "win32"
+winrt-Windows.Graphics.Imaging==3.2.1; sys_platform == "win32"
+winrt-Windows.Storage.Streams==3.2.1; sys_platform == "win32"
+winrt-Windows.Foundation==3.2.1; sys_platform == "win32"
+winrt-Windows.Foundation.Collections==3.2.1; sys_platform == "win32"
