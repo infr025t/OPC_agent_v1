@@ -15,6 +15,15 @@ from core.customer_service import VisualLayout
 
 
 class VisualTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows window discovery')
+    def test_isolated_desktop_fails_before_window_enumeration(self):
+        with patch('core.wechat_visual.require_interactive_desktop',
+                   side_effect=DesktopError('后台无法访问你当前的桌面')), \
+             patch('win32gui.EnumWindows') as enumerate_windows:
+            with self.assertRaisesRegex(DesktopError, '后台无法访问'):
+                VisualWeChatDesktop()._capture()
+            enumerate_windows.assert_not_called()
+
     @staticmethod
     def detail(text, gap=0):
         words = []
@@ -41,6 +50,48 @@ class VisualTests(unittest.TestCase):
         self.assertFalse(ocr_text_matches('AB', 'A B'))
         self.assertFalse(ocr_text_matches('A B', 'AB'))
         self.assertFalse(ocr_text_matches('ＡＢ', 'AB'))
+
+    def test_small_text_preserves_thin_chinese_strokes(self):
+        if sys.platform != 'win32':
+            self.skipTest('Windows OCR integration')
+        from PIL import Image, ImageDraw, ImageFont
+        image = Image.new('RGB', (390, 64), (44,44,44))
+        text = '你好一杯咖啡多少钱123'
+        ImageDraw.Draw(image).text((15,15), text, font=ImageFont.truetype('C:/Windows/Fonts/msyh.ttc',12), fill=(220,220,220))
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            detail = executor.submit(desktop_call, lambda: LocalOCR().read_detail(image)).result()
+        self.assertEqual(normalized(detail['text']), text)
+        first = detail['lines'][0]['words'][0]['rect']
+        self.assertTrue(10 <= first[0] <= 25)
+        self.assertTrue(10 <= first[1] <= 30)
+
+    def test_light_text_region_is_not_inverted_by_one_dark_corner(self):
+        if sys.platform != 'win32':
+            self.skipTest('Windows OCR integration')
+        from PIL import Image, ImageDraw, ImageFont
+        image = Image.new('RGB', (390, 64), 'white')
+        text = '你好一杯咖啡多少钱123'
+        ImageDraw.Draw(image).text((15,15), text, font=ImageFont.truetype('C:/Windows/Fonts/msyh.ttc',18), fill=(30,30,30))
+        image.putpixel((0,0), (0,0,0))
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            value = executor.submit(desktop_call, lambda: LocalOCR().read(image)).result()
+        self.assertEqual(normalized(value), text)
+
+    def test_diagnosis_defers_faint_button_without_overriding_other_checks(self):
+        from PIL import Image
+        driver = VisualWeChatDesktop(default_layout(910,773))
+        image = Image.new('RGB', (910,773), (31,31,31))
+        driver._validated = lambda target: (1,image)
+        driver._bounds = lambda hwnd: (0,0,910,773)
+        driver._empty_input = lambda picture: True
+        driver._send_label = lambda picture: ''
+        result = driver.diagnose('客户')
+        self.assertTrue(result['ready'])
+        self.assertEqual(result['send_button'], 'pending_draft')
+        driver._empty_input = lambda picture: False
+        self.assertFalse(driver.diagnose('客户')['ready'])
+        driver._bounds = lambda hwnd: (0,0,920,773)
+        self.assertFalse(driver.diagnose('客户')['ready'])
 
     def test_typed_text_match_tolerates_real_ocr_errors_but_keeps_anchors_and_ascii(self):
         expected = '您好，已收到您的测试消息“123”，客服 Agent 读取与发送功能正常。'
@@ -223,6 +274,40 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(hwnd, 1)
         self.assertIs(picture, image)
 
+    def test_short_title_accepts_empty_tight_read_only_inside_calibration(self):
+        from PIL import Image
+        layout = default_layout(910, 773) | {'title': [20, 20, 100, 60]}
+        image = Image.new('RGB', (910, 773), (31, 31, 31))
+        driver = VisualWeChatDesktop(layout)
+        driver._capture = lambda: (1, image)
+        reads = iter([{'text': '', 'lines': []}, self.detail('小号')])
+        driver._read_detail = lambda _: next(reads)
+        hwnd, picture = driver._validated('小号')
+        self.assertEqual(hwnd, 1)
+        self.assertIs(picture, image)
+
+    def test_wide_title_fallback_rejects_outside_words_groups_and_conflicts(self):
+        from PIL import Image, ImageDraw
+        layout = default_layout(910, 773) | {'title': [20, 20, 100, 60]}
+        image = Image.new('RGB', (910, 773), (31, 31, 31))
+        outside = self.detail('小号')
+        outside['lines'][0]['words'][0]['rect'] = (90, 8, 32, 20)
+        empty = {'text': '', 'lines': []}
+        cases = [(empty, outside, image),
+                 (empty, self.detail('小号 3'), image),
+                 (self.detail('其他人'), self.detail('小号'), image)]
+        suffix = image.copy()
+        ImageDraw.Draw(suffix).rectangle((70, 28, 75, 40), fill='white')
+        cases.append((empty, self.detail('小号'), suffix))
+        for tight, wide, frame in cases:
+            with self.subTest(tight=tight['text'], wide=wide['text'], suffix=frame is suffix):
+                driver = VisualWeChatDesktop(layout)
+                driver._capture = lambda: (1, frame)
+                reads = iter([tight, wide] * 3)
+                driver._read_detail = lambda _: next(reads)
+                with patch('core.wechat_visual.time.sleep'), self.assertRaises(DesktopError):
+                    driver._validated('小号')
+
     def test_identity_validation_preserves_spaces_and_rejects_group_suffix(self):
         from PIL import Image
         image = Image.new('RGB', (910, 773))
@@ -338,6 +423,19 @@ class VisualSendTests(unittest.TestCase):
         self.assertEqual(len(self.clicks),2)
         self.assertIn('out',self.driver.own)
 
+    def test_disabled_button_ocr_does_not_block_verified_enabled_button(self):
+        self.driver._send_label = lambda picture: '发送' if self.typed else ''
+        self.driver.send('客户','测试回复',1,self.stop)
+        self.assertEqual(len(self.clicks),2)
+        self.assertIn('out',self.driver.own)
+
+    def test_unrecognized_enabled_button_never_clicks_send(self):
+        self.driver._send_label = lambda picture: ''
+        with self.assertRaisesRegex(DesktopError, '未点击发送.*保留为草稿'):
+            self.driver.send('客户','测试回复',1,self.stop)
+        self.assertEqual(self.typed, '测试回复')
+        self.assertEqual(len(self.clicks),1)
+
     def test_confirmation_retries_transient_read_without_resending(self):
         calls = 0
         def snapshot(_):
@@ -374,7 +472,7 @@ class VisualSendTests(unittest.TestCase):
         def label(_):
             nonlocal calls
             calls += 1
-            if calls == 2:
+            if self.typed:
                 self.stop.set()
             return '发送'
         self.driver._send_label = label

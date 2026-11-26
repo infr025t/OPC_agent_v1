@@ -279,6 +279,99 @@ class BusinessTests(unittest.TestCase):
   hashes={f['path']:f['after_sha'] for f in edit['files']}
   r=self.client.post(f"{self.base}/edits/{edit['id']}/resolve",json={'data':{'status':'applied','hashes':hashes}})
   self.assertEqual(r.status_code,200,r.text)
+ def test_empty_folder_creation_and_unselected_file_protection(self):
+  source=self.client.post(self.base+'/imports',json={'name':'空文件夹','files':{},'inventory':['existing.md']}).json()
+  class FakeLLM:
+   available=True
+   answer={'summary':'新建','files':[{'path':'src/new.js','content':'const created = true;\n'}]}
+   async def chat(self,*args,**kwargs):return json.dumps(self.answer)
+  llm=FakeLLM();self.session.llm=llm
+  url=f"{self.base}/imports/{source['id']}/propose"
+  self.assertEqual(self.client.post(url,json={'instruction':'生成文件'}).status_code,422)
+  response=self.client.post(url,json={'instruction':'生成文件','allow_create':True})
+  self.assertEqual(response.status_code,200,response.text)
+  row=response.json();self.assertEqual(row['files'][0]['operation'],'create');self.assertIsNone(row['files'][0]['before_sha'])
+  self.assertTrue(row['checks'][0]['ok']);self.assertFalse((self.session.ws.dir/'src/new.js').exists())
+  llm.answer['files']=[{'path':'existing.md','content':'不能覆盖'}]
+  self.assertEqual(self.client.post(url,json={'instruction':'生成','allow_create':True}).status_code,422)
+  for name in ('../escape.js','CON.txt','src/NUL.js','src/bad?.js'):
+   llm.answer['files']=[{'path':name,'content':'bad'}]
+   self.assertEqual(self.client.post(url,json={'instruction':'生成','allow_create':True}).status_code,422)
+ def test_mixed_create_modify_proposal_and_html_dependencies(self):
+  source=self.client.post(self.base+'/imports',json={'name':'混合文件夹','files':{'README.md':'old'}}).json()
+  class FakeLLM:
+   available=True
+   async def chat(self,*args,**kwargs):return json.dumps({'summary':'混合方案','files':[
+    {'path':'README.md','content':'new'},
+    {'path':'site/index.html','content':'<html><head><link rel="stylesheet" href="style.css"></head><body>Hello</body></html>'},
+    {'path':'site/style.css','content':'body {color: black;}'},
+   ]})
+  self.session.llm=FakeLLM()
+  response=self.client.post(f"{self.base}/imports/{source['id']}/propose",json={'instruction':'生成网站','allow_create':True})
+  self.assertEqual(response.status_code,200,response.text)
+  self.assertEqual([f['operation'] for f in response.json()['files']],['modify','create','create'])
+  self.assertTrue(all(c['ok'] for c in response.json()['checks']))
+ def test_stream_chat_history_and_conversation_isolation(self):
+  class FakeStream:
+   available=True;model='synthetic';provider_name='synthetic'
+   calls=[]
+   async def stream_chat(self,messages):
+    self.calls.append(messages)
+    yield '这是';yield '合成回复。'
+  self.session.llm=FakeStream()
+  base=f'/api/session/{self.sid}/chat'
+  chat=self.client.post(base+'/conversations').json()
+  for text in ('第一轮问题','第二轮问题'):
+   response=self.client.post(f"{base}/conversations/{chat['id']}/messages",json={'text':text})
+   self.assertEqual(response.status_code,200,response.text)
+   events=[json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+   self.assertEqual([e['type'] for e in events],['start','delta','delta','done'])
+   self.assertEqual(events[-1]['message']['content'],'这是合成回复。')
+  saved=self.client.get(f"{base}/conversations/{chat['id']}").json()
+  self.assertEqual(len(saved['messages']),4);self.assertEqual(saved['title'],'第一轮问题')
+  self.assertTrue(all(m['status']=='done' for m in saved['messages']))
+  self.assertIn('第一轮问题',str(self.session.llm.calls[-1]));self.assertIsNone(self.session.chat_active)
+  other=self.client.post('/api/session').json()['sid']
+  self.assertEqual(self.client.get(f"/api/session/{other}/chat/conversations/{chat['id']}").status_code,404)
+ def test_stream_chat_failure_and_missing_key(self):
+  base=f'/api/session/{self.sid}/chat';chat=self.client.post(base+'/conversations').json()
+  url=f"{base}/conversations/{chat['id']}/messages"
+  self.assertEqual(self.client.post(url,json={'text':'test'}).status_code,503)
+  self.assertEqual(self.store.get('chats',chat['id'])['messages'],[])
+  class FailedStream:
+   available=True;model='synthetic';provider_name='synthetic'
+   async def stream_chat(self,messages):
+    yield '部分回复'
+    raise ValueError('合成服务故障')
+  self.session.llm=FailedStream()
+  response=self.client.post(url,json={'text':'test'})
+  self.assertIn('"type": "error"',response.text)
+  saved=self.store.get('chats',chat['id'])['messages'][-1]
+  self.assertEqual(saved['content'],'部分回复');self.assertEqual(saved['status'],'error')
+  self.assertIsNone(self.session.chat_active)
+ def test_frontend_index_revalidates_and_health_lists_current_features(self):
+  self.assertIn('ai_chat',self.client.get('/api/health').json()['features'])
+  self.assertEqual(self.client.get('/').headers.get('cache-control'),'no-cache')
+ def test_stop_stream_preserves_partial_reply_and_releases_provider(self):
+  class StoppableStream:
+   available=True;model='synthetic';provider_name='synthetic';closed=False
+   async def stream_chat(self,messages):
+    try:
+     yield '部分回复'
+     await asyncio.sleep(10)
+    finally:self.closed=True
+  self.session.llm=StoppableStream()
+  chat=self.store.put('chats',{'title':'新对话','messages':[]})
+  from core.chat_api import MessageIn,chat_router
+  endpoint=next(r.endpoint for r in chat_router(lambda sid:self.session).routes if r.path.endswith('/messages'))
+  async def scenario():
+   response=await endpoint(self.sid,chat['id'],MessageIn(text='测试停止'))
+   await anext(response.body_iterator);await anext(response.body_iterator)
+   await response.body_iterator.aclose()
+  asyncio.run(scenario())
+  saved=self.store.get('chats',chat['id'])['messages'][-1]
+  self.assertEqual(saved['content'],'部分回复');self.assertEqual(saved['status'],'interrupted')
+  self.assertTrue(self.session.llm.closed);self.assertIsNone(self.session.chat_active)
  def test_pause_during_file_check_cannot_be_overwritten(self):
   async def scenario():
    self.session.profile={'direction':'synthetic'}

@@ -23,11 +23,27 @@ async function fillLabel(label,value){await evaluate(`(()=>{const l=[...document
 try{
  await cdp('Page.navigate',{url:BASE});
  await waitFor(`!!document.querySelector('.auth-card')`,'login screen renders');
- await clickText('没有账号，创建账号');
+ await waitFor(`(()=>{const button=document.querySelector('.auth-submit');const style=getComputedStyle(button);return style.backgroundColor==='rgb(49, 88, 200)'&&button.getBoundingClientRect().height>=40})()`,'login button has visible primary styling');
+ await waitFor(`(()=>{const selected=getComputedStyle(document.querySelector('.auth-switch button.active'));const submit=getComputedStyle(document.querySelector('.auth-submit'));return selected.backgroundColor===submit.backgroundColor&&selected.color===submit.color})()`,'selected login button has primary styling');
+ await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+ assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),true);pass++;
+ const authShot=await cdp('Page.captureScreenshot',{format:'png'});
+ await writeFile(path.resolve('frontend/dist/auth-ui.png'),Buffer.from(authShot.data,'base64'));
+ await clickText('注册','.auth-switch button');
+ await waitFor(`document.querySelector('.auth-switch button.active')?.textContent==='注册'&&document.querySelector('.auth-submit')?.textContent==='注册并登录'`,'registration mode is styled and selected');
+ await waitFor(`(()=>{const selected=getComputedStyle(document.querySelector('.auth-switch button.active'));const submit=getComputedStyle(document.querySelector('.auth-submit'));return selected.backgroundColor===submit.backgroundColor&&selected.color===submit.color})()`,'selected registration button has primary styling');
+ await cdp('Emulation.setDeviceMetricsOverride',{width:1100,height:760,deviceScaleFactor:1,mobile:false});
  await fill('input[autocomplete=username]','ui-test');await fill('input[type=password]','ui-test-password-123');
  await evaluate(`document.querySelector('.auth-card').requestSubmit()`);
  await waitFor(`!!document.querySelector('.account-bar')`,'register through UI');
  assert.equal(await evaluate(`localStorage.getItem('opc_password')`),null);
+ if(await evaluate(`!!document.querySelector('.onboarding')`)){
+   const onboardingShot=await cdp('Page.captureScreenshot',{format:'png'});
+   await writeFile(path.resolve('frontend/dist/onboarding-ui.png'),Buffer.from(onboardingShot.data,'base64'));
+   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+   assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),true);pass++;
+   await cdp('Emulation.setDeviceMetricsOverride',{width:1100,height:760,deviceScaleFactor:1,mobile:false});
+ }
  const sid=await evaluate(`(async()=>{const headers={'Content-Type':'application/json','X-OPC-Request':'1'};const c=await(await fetch('/api/session',{method:'POST',headers})).json();await fetch('/api/session/'+c.sid+'/profile',{method:'POST',headers,body:JSON.stringify({school:'浙江大学',major:'计算机',province:'浙江省',city:'杭州市',district:'西湖区',direction:'合成测试咖啡',background:'仅供无界面浏览器测试'})});return c.sid;})()`);
  await cdp('Page.navigate',{url:BASE+'/?sid='+sid});
  await waitFor(`!!document.querySelector('.ws')`,'cookie login survives reopening');
@@ -54,10 +70,14 @@ try{
  await waitFor(`document.querySelector('.folder-empty')?.textContent.includes('尚未添加工作区')`,'local workspace starts empty');
  assert.equal(await evaluate(`!![...document.querySelectorAll('.folder-actions button')].find(b=>b.textContent.includes('添加文件夹'))`),true);
  await evaluate(`document.querySelector('[aria-label="经营中心"]').click()`);await waitFor(`!!document.querySelector('.business-tabs')`,'business opens for layout check');
+ await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+ assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),true);pass++;
+ const businessMobileShot=await cdp('Page.captureScreenshot',{format:'png'});
+ await writeFile(path.resolve('frontend/dist/business-mobile-ui.png'),Buffer.from(businessMobileShot.data,'base64'));
  await cdp('Emulation.setDeviceMetricsOverride',{width:1100,height:760,deviceScaleFactor:1,mobile:false});
  assert.equal(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),true);pass++;
  const shot=await cdp('Page.captureScreenshot',{format:'png'});
- await writeFile(path.resolve('test/business-ui.png'),Buffer.from(shot.data,'base64'));
+ await writeFile(path.resolve('frontend/dist/business-ui.png'),Buffer.from(shot.data,'base64'));
  await clickText('退出登录');await waitFor(`!!document.querySelector('.auth-card')`,'logout returns login');
  await cdp('Page.reload');await waitFor(`!!document.querySelector('.auth-card')`,'logout persists');
  assert.deepEqual(errors,[]);pass++;

@@ -210,8 +210,27 @@ class CustomerServiceAgent:
     def state(self):
         return {'config': self.config.model_dump(), 'connected': self.connected,
                 'running': self.running, 'mode': self.mode, 'error': self.error,
-                'checks': self.checks,
+                'checks': self.checks, 'ai_available': self.session.llm.available,
                 'messages': self.store.messages()}
+
+    async def check_readiness(self):
+        """Observe calibrated regions without focusing, typing or sending."""
+        async with self.operation:
+            if self.running:
+                raise ValueError('请先暂停客服，再检查识别')
+            if not self.config.target:
+                raise ValueError('请先填写并保存接待联系人')
+            if not hasattr(self.driver, 'diagnose'):
+                raise ValueError('当前接入方式请使用连接 / 读取进行检查')
+            self.reserve()
+            try:
+                self.checks = await self.coordinator.call(self.driver.diagnose, self.config.target)
+                self.error = ''
+            except Exception as exc:
+                self.error = str(exc)
+                raise
+            finally:
+                self.release()
 
     def log(self, kind, text):
         self.session.bus.emit('customer', kind, text, {'running': self.running})

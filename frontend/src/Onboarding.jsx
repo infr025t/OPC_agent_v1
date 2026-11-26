@@ -34,6 +34,7 @@ const EMPTY = {
   district: "",
   direction: "",
   background: "",
+  strengths: "",
 };
 
 function Field({ icon: Icon, label, required, children }) {
@@ -85,11 +86,8 @@ export default function Onboarding({ existingSid, onDone }) {
           <div className="ob-logo">
             <Sparkles size={26} />
           </div>
-          <h1>OPC 创业智伴</h1>
-          <p>
-            大学生创业智能助手 · 输入你的基本信息，系统自动分析学校与所在地的
-            <b>人口结构、需求关系</b>，由助理、营销、开发 Agent 推进创业计划，并可配置客服 Agent 接待咨询
-          </p>
+          <h1>创建你的创业项目</h1>
+          <p>填写基本信息，生成项目分析并进入工作区。</p>
         </header>
 
         <form onSubmit={submit} className="ob-form">
@@ -130,6 +128,12 @@ export default function Onboarding({ existingSid, onDone }) {
               </datalist>
             </Field>
           </div>
+
+          <Field icon={Sparkles} label="个人特长（选填）">
+            <textarea rows={3} maxLength={2000} value={form.strengths} onChange={set("strengths")}
+              placeholder="例如：擅长摄影和视频剪辑，有社团运营经验；会 Python，每周能投入 10 小时。可说明熟练程度和实际经历。" />
+            <span className="cs-hint">用于分析适合承担的任务、团队分工和落地路径，保存后可随时修改。</span>
+          </Field>
 
           <Field icon={NotebookPen} label="创业方向背景信息" required>
             <textarea

@@ -324,6 +324,9 @@ def _analysis_prompt(profile: Dict[str, Any], facts: Dict[str, Any]) -> str:
         f"- 学校：{profile.get('school')}（{school['level']}，{school['kind']}类，"
         f"在校生约{school['students']}万人，优势学科：{school['strength']}）\n"
         f"- 专业：{profile.get('major')}\n"
+        f"- 个人特长（用户自述）：{profile.get('strengths') or '未填写，不推测个人能力'}\n"
+        "请在机会、风险与落地建议中结合特长说明可自行承担的任务、优先验证步骤与需要补齐的能力；"
+        "区分兴趣、熟练技能和实战经历，不把自述当作资质证明，也不因为特长就提高本地市场需求评分。\n"
         f"- 所在地：{profile.get('province')}{profile.get('city')}{profile.get('district')}\n"
         f"- 创业方向（务必围绕它分析）：{profile.get('direction')}\n"
         f"- 背景信息：{profile.get('background')}\n\n"
@@ -508,12 +511,27 @@ def _collect_facts(profile: Dict[str, Any]) -> Dict[str, Any]:
 
 def _merge_template(facts: Dict[str, Any], profile: Dict[str, Any], generated_by: str) -> Dict[str, Any]:
     tpl = facts["tpl"]
+    strengths = (profile.get('strengths') or '').strip()
+    personal_suggestions = []
+    if strengths:
+        for keywords, suggestion in [
+            (('编程', '开发', 'python', '前端', '软件'), '技术任务：可优先尝试搭建最小原型或自动化工具，用实际演示验证能力与工作量。'),
+            (('设计', '摄影', '拍摄', '剪辑', '视频', '绘画'), '内容任务：可先自行制作产品图片、短视频或页面素材，向目标用户验证表达效果。'),
+            (('运营', '销售', '沟通', '组织', '社团', '写作', '文案'), '获客任务：可优先承担客户访谈、社群维护或文案测试，以真实反馈验证获客方式。'),
+            (('烹饪', '烘焙', '咖啡', '餐饮'), '产品任务：可先做小批量样品与试用反馈，核对成本和必要资质后再扩大服务。'),
+        ]:
+            if any(keyword in strengths.lower() for keyword in keywords):
+                personal_suggestions.append(suggestion)
+        if not personal_suggestions:
+            personal_suggestions.append('选择一项与创业方向相关的特长，先完成一个可展示的小任务，以用户反馈检验适用性。')
+        personal_suggestions.append('以上分工基于自述，仅在与当前创业方向相关时采用；按熟练程度、实际经历和可投入时间确认，不擅自推定资质，其他能力由学习或合作补齐。')
     return {
+        "personal": {"strengths": strengths, "suggestions": personal_suggestions},
         "school": facts["school"],
         "location": facts["location"],
         "demand": tpl["demand"]
         | {"fit_score": tpl["score"], "fit_reasons": tpl["fit_reasons"]},
-        "suggestions": tpl["suggestions"],
+        "suggestions": personal_suggestions + tpl["suggestions"],
         "summary": tpl["summary"],
         "ai_insight": None,
         "model": generated_by,

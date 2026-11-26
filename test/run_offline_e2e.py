@@ -16,6 +16,11 @@ import uvicorn
 import main
 import core.workspace
 
+if os.environ.get('OPC_TEST_FAKE_AI') == '1':
+    sys.path.insert(0, str(ROOT / 'test'))
+    from fake_ai import FakeAI
+    main.LLM_CLIENT = FakeAI()
+
 
 with tempfile.TemporaryDirectory() as temp:
     core.workspace.ROOT = Path(temp)

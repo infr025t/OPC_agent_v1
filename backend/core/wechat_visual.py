@@ -20,7 +20,7 @@ import uuid
 from difflib import SequenceMatcher
 from contextlib import nullcontext
 
-from core.wechat_desktop import DesktopError, NotSentError
+from core.wechat_desktop import DesktopError, NotSentError, require_interactive_desktop
 
 
 class TrackingContinuityError(DesktopError):
@@ -142,12 +142,22 @@ class LocalOCR:
     def read_detail(self, image):
         from winrt.windows.graphics.imaging import SoftwareBitmap, BitmapPixelFormat, BitmapAlphaMode
         from winrt.windows.storage.streams import DataWriter
-        from PIL import ImageOps
+        from PIL import Image, ImageOps
+        from winrt.windows.media.ocr import OcrEngine
         image = image.convert('L')
-        if image.getpixel((0, 0)) < 128:
+        histogram = image.histogram()
+        background = max(range(256), key=lambda value: histogram[value])
+        if background < 128:
             image = ImageOps.invert(image)
         image = ImageOps.autocontrast(image, cutoff=.5)
-        image = ImageOps.expand(image.resize((image.width * 2, image.height * 2)), border=10, fill=255).convert('RGBA')
+        # Small labels need more pixels; a dark corner must not invert an
+        # otherwise light text region. Keep coordinates in the original crop.
+        scale = min(2, (OcrEngine.max_image_dimension - 20) / max(image.size))
+        scaled_width, scaled_height = max(1, round(image.width*scale)), max(1, round(image.height*scale))
+        scale_x, scale_y = scaled_width/image.width, scaled_height/image.height
+        resample = Image.Resampling.NEAREST if image.height <= 96 else Image.Resampling.BICUBIC
+        image = ImageOps.expand(image.resize((scaled_width, scaled_height), resample),
+                                border=10, fill=255).convert('RGBA')
         with DataWriter() as writer:
             writer.write_bytes(image.tobytes('raw', 'BGRA'))
             bitmap = SoftwareBitmap.create_copy_with_alpha_from_buffer(
@@ -165,8 +175,8 @@ class LocalOCR:
                 for word in line.words:
                     bounds = word.bounding_rect
                     words.append({'text': word.text,
-                                  'rect': ((bounds.x-10)/2, (bounds.y-10)/2,
-                                           bounds.width/2, bounds.height/2)})
+                                  'rect': ((bounds.x-10)/scale_x, (bounds.y-10)/scale_y,
+                                           bounds.width/scale_x, bounds.height/scale_y)})
                 lines.append({'text': line.text, 'words': words})
             lines = ordered_ocr_lines(lines)
             return {'text': '\n'.join(line['text'] for line in lines), 'lines': lines}
@@ -519,6 +529,7 @@ class VisualWeChatDesktop:
         import os
         if os.name != 'nt':
             raise DesktopError('截图接入需要 Windows 桌面环境')
+        require_interactive_desktop()
         import psutil
         import win32gui
         import win32process
@@ -583,13 +594,22 @@ class VisualWeChatDesktop:
             l,t,_,b = self.layout['title']
             full_crop = picture.crop((l,t,max(l+20,picture.width-100),b))
             full_detail = self._read_detail(full_crop)
-            last_title = title
-            # Windows OCR may return no words when the crop includes the wide
-            # empty header area (short names such as “小号” trigger this on
-            # WeChat 4).  The calibrated title crop is authoritative and also
-            # scans the pixels immediately after the name for a hidden group
-            # suffix.  A non-empty wider read is still required to agree.
+            # OCR can miss short names in either a tight or a wide crop.
+            # A wider read can replace an empty tight read only when every
+            # recognized word is fully inside the user-calibrated title box.
+            # Both crops share their origin; suffix checks still use the
+            # original pixels and a non-empty conflicting read always blocks.
             full_has_words = any(line.get('words') for line in full_detail.get('lines', []))
+            full_words = [word for line in full_detail.get('lines', []) for word in line.get('words', [])]
+            if not title_detail.get('text', '').strip() and not any(
+                    line.get('words') for line in title_detail.get('lines', [])) and full_words:
+                within_title = all(x >= 0 and y >= 0 and x+w <= title_crop.width
+                                   and y+h <= title_crop.height
+                                   for word in full_words for x,y,w,h in [word['rect']])
+                if within_title:
+                    title_detail = full_detail
+                    title = normalized_identity(title_detail['text'])
+            last_title = title
             if (identity_matches(target, title_detail, title_crop, reject_suffix=True)
                     and (not full_has_words
                          or identity_matches(target, full_detail, full_crop, reject_suffix=True))):
@@ -705,8 +725,13 @@ class VisualWeChatDesktop:
         if not self._empty_input(picture):
             return {'ready': False, 'message': '输入框有草稿或内容未能识别为纯空白，发送前请处理'}
         if button not in ('发送', '发送(S)', 'Send', 'Send(S)'):
-            return {'ready': False, 'message': f'发送按钮识别为“{button or "未识别"}”，请重新框选发送按钮'}
-        return {'ready': True, 'message': '标题、窗口坐标、空白输入框及发送按钮检查通过；尚未发送消息'}
+            # The blank composer disables the button and dims its label. This
+            # is a staging check, not permission to click: send() still checks
+            # the enabled button after exact draft/recipient validation.
+            return {'ready': True, 'send_button': 'pending_draft',
+                    'message': '标题、窗口坐标与空白输入框检查通过；灰色发送按钮未能读清，将在填写回复后重新核验。核验失败不会点击发送。'}
+        return {'ready': True, 'send_button': 'recognized',
+                'message': '标题、窗口坐标、空白输入框及发送按钮检查通过；尚未发送消息'}
 
     def draft_matches(self, target, text):
         """Return true only when the focused input value exactly matches text."""
@@ -841,8 +866,8 @@ class VisualWeChatDesktop:
             before = {row['id'] for row in self.previous}
             if not before:
                 before = {row['id'] for row in self.snapshot(target)['messages']}
-            if self._send_label(picture) not in ('发送', '发送(S)', 'Send', 'Send(S)'):
-                raise NotSentError('未识别到发送按钮，请重新校准')
+            # An empty composer has a disabled, low-contrast send label. Only
+            # the enabled button on the verified draft can authorize a click.
             if win32gui.GetForegroundWindow() != hwnd:
                 HwndWrapper(hwnd).set_focus()
                 time.sleep(.2)
@@ -881,7 +906,7 @@ class VisualWeChatDesktop:
                     or self._bounds(hwnd) != bounds):
                 raise NotSentError('输入内容核验后窗口变化，内容已保留但未点击发送')
             if self._send_label(fresh) not in ('发送', '发送(S)', 'Send', 'Send(S)'):
-                raise NotSentError('发送按钮校验失败，内容保留为草稿')
+                raise NotSentError('填写回复后仍未识别到发送按钮，未点击发送，内容保留为草稿；请将发送区域紧贴实际按钮重新校准')
         except NotSentError:
             raise
         except Exception as exc:

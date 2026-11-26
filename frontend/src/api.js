@@ -7,6 +7,11 @@ async function j(path, opts = {}) {
     credentials: 'same-origin',
     headers: { "Content-Type": "application/json", 'X-OPC-Request':'1', ...(opts.headers || {}) },
   });
+  await checkResponse(res,path);
+  return res.json();
+}
+
+async function checkResponse(res,path) {
   if (!res.ok) {
     if(res.status === 401 && !path.startsWith('/api/auth/')) window.dispatchEvent(new Event('opc-auth-expired'));
     let detail = res.statusText;
@@ -20,10 +25,37 @@ async function j(path, opts = {}) {
     error.status = res.status;
     throw error;
   }
-  return res.json();
+}
+
+async function streamChat(sid,ident,text,{signal,onEvent}) {
+  const path=`/api/session/${sid}/chat/conversations/${ident}/messages`;
+  const response=await fetch(path,{method:'POST',credentials:'same-origin',signal,
+    headers:{'Content-Type':'application/json','X-OPC-Request':'1'},body:JSON.stringify({text})});
+  await checkResponse(response,path);
+  if(!response.body)throw new Error('浏览器不支持流式回复');
+  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='',done=false;
+  const dispatch=block=>{
+    const data=block.split('\n').filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trimStart()).join('\n');
+    if(!data)return;
+    const event=JSON.parse(data);onEvent(event);
+    if(event.type==='done')done=true;
+    if(event.type==='error')throw new Error(event.message);
+  };
+  try {
+    while(true) {
+      const chunk=await reader.read();buffer+=decoder.decode(chunk.value,{stream:!chunk.done});
+      buffer=buffer.replace(/\r\n/g,'\n');
+      let end;while((end=buffer.indexOf('\n\n'))!==-1){dispatch(buffer.slice(0,end));buffer=buffer.slice(end+2);}
+      if(chunk.done)break;
+    }
+    if(buffer.trim())dispatch(buffer);
+    if(!done)throw new Error('回复连接中断，请重试');
+  } finally {await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
 
 export const api = {
+  chat: (sid,action='',data) => j(`/api/session/${sid}/chat${action}`,data===undefined?{}:{method:'POST',body:JSON.stringify(data)}),
+  streamChat,
   auth: (action, data) => j(`/api/auth/${action}`, data === undefined ? {} : {method:'POST',body:JSON.stringify(data)}),
   business: (sid, action='', data, method) => j(`/api/session/${sid}/business${action}`, {
     method:method || (data === undefined ? 'GET' : 'POST'),...(data === undefined ? {} : {body:JSON.stringify(data)}),

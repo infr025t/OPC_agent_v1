@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FolderOpen, FolderPlus, RefreshCw, X, Loader2 } from 'lucide-react';
+import { FolderOpen, FolderPlus, FilePlus2, RefreshCw, X, Loader2 } from 'lucide-react';
 import FilePane from './FilePane.jsx';
 import FolderAgentTools from './FolderAgentTools.jsx';
-import { directoryTree, loadFolders, readLocalFile, removeFolder, saveFolder } from './localFolders.js';
+import { createLocalFile, directoryTree, loadFolders, readLocalFile, removeFolder, saveFolder } from './localFolders.js';
 
 export default function FolderWorkspace({ sid, kind, title, icon: Icon, files, root, refreshKey }) {
   const scope = `${sid}:${kind}`;
@@ -102,6 +102,7 @@ function LocalFolder({ sid, folder }) {
   const [status, setStatus] = useState('loading');
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
+  const [showNewFile,setShowNewFile] = useState(false);
   const request = useRef(0);
   const refresh = useCallback(async (authorize = false) => {
     const token = ++request.current;
@@ -122,8 +123,10 @@ function LocalFolder({ sid, folder }) {
   const readFile = useCallback((path) => readLocalFile(folder.handle, path), [folder.handle]);
   return <>
     <div className="folder-location"><span><FolderOpen size={14} />{folder.name} · 本地文件夹</span>
-      <button className="chip-btn" disabled={status === 'loading'} onClick={() => refresh(true)}><RefreshCw size={13} />刷新</button>
+      <div className="folder-actions"><button className="chip-btn" disabled={status !== 'ready'} onClick={()=>setShowNewFile(true)}><FilePlus2 size={14}/>新建文件</button>
+      <button className="chip-btn" disabled={status === 'loading'} onClick={() => refresh(true)}><RefreshCw size={13} />刷新</button></div>
     </div>
+    {showNewFile&&<NewFile folder={folder} onClose={()=>setShowNewFile(false)} onCreated={()=>{setShowNewFile(false);refresh();}}/>}
     {status === 'loading' ? <div className="folder-empty"><Loader2 className="spin" />正在读取文件夹…</div>
       : status === 'permission' || status === 'error' ? <div className="folder-empty">
         <FolderOpen size={32} /><h3>{status === 'permission' ? '重新连接文件夹' : '暂时无法读取文件夹'}</h3>
@@ -131,4 +134,21 @@ function LocalFolder({ sid, folder }) {
         <button className="chip-btn" onClick={() => refresh(true)}>重新连接</button>
       </div> : <><FolderAgentTools sid={sid} folder={folder} tree={tree} onApplied={()=>refresh()}/><FilePane files={tree} readFile={readFile} refreshKey={revision} emptyText="此文件夹为空" /></>}
   </>;
+}
+
+function NewFile({folder,onClose,onCreated}) {
+  const [path,setPath]=useState(''),[content,setContent]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const submit=async event=>{
+    event.preventDefault();setBusy(true);setError('');
+    try {await createLocalFile(folder.handle,path.trim(),content);onCreated();}
+    catch(e){setError(e.message);}finally{setBusy(false);}
+  };
+  return <div className="business-modal"><form className="business-form new-file-form" role="dialog" aria-modal="true" aria-labelledby="new-file-title" onSubmit={submit}>
+    <header><h3 id="new-file-title">新建文件</h3><button type="button" className="icon-btn" disabled={busy} aria-label="关闭新建文件" onClick={onClose}><X size={18}/></button></header>
+    <p className="business-hint">保存到 {folder.name}。可填写子目录路径，目录会自动创建。</p>
+    <label>文件路径<input autoFocus required maxLength={240} placeholder="例如：src/app.js 或 README.md" value={path} disabled={busy} onChange={e=>setPath(e.target.value)}/></label>
+    <label>文件内容<textarea rows={8} placeholder="输入文件内容，也可以先创建空文件" value={content} disabled={busy} onChange={e=>setContent(e.target.value)}/></label>
+    {error&&<p className="folder-error" role="alert">{error}</p>}
+    <button type="submit" className="primary-btn" disabled={busy||!path.trim()}>{busy?'正在创建…':'创建文件'}</button>
+  </form></div>;
 }

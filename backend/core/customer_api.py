@@ -70,6 +70,11 @@ def support_router(get_session):
         service = agent(sid)
         return await perform(service, service.connect())
 
+    @router.post('/check')
+    async def check(sid: str):
+        service = agent(sid)
+        return await perform(service, service.check_readiness())
+
     @router.post('/preview')
     async def preview(sid: str):
         try:

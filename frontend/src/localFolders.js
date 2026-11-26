@@ -55,44 +55,85 @@ export async function readLocalFile(handle, path) {
 }
 
 export const eligibleAgentFile = (path) => path.length<=240
-  && !path.split('/').some(p=>!p||p==='.'||p==='..'||p.startsWith('.')||['node_modules','venv','__pycache__','dist','build'].includes(p))
-  && !/[\\:]/.test(path) && /\.(txt|md|json|csv|html|css|js|jsx|ts|tsx|py)$/i.test(path)
+  && !path.split('/').some(p=>!p||p==='.'||p==='..'||p.startsWith('.')||p.endsWith(' ')||p.endsWith('.')
+    || /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(p)
+    || ['node_modules','venv','__pycache__','dist','build'].includes(p))
+  && !/[\\:<>"|?*\x00-\x1f]/.test(path) && /\.(txt|md|json|csv|html|css|js|jsx|ts|tsx|py)$/i.test(path)
   && !/(credential|secret|private_key|id_rsa|password)/i.test(path.split('/').at(-1));
 export async function textHash(content) {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(content)))].map(b=>b.toString(16).padStart(2,'0')).join('');
 }
 async function fileHandle(root,path) {
-  if(!eligibleAgentFile(path))throw new Error('不支持修改此路径');
+  if(!eligibleAgentFile(path))throw new Error('不支持此文件路径');
   const parts=path.split('/');let parent=root;
   for(const part of parts.slice(0,-1))parent=await parent.getDirectoryHandle(part);
-  return parent.getFileHandle(parts.at(-1)); // Never create a missing file.
+  return parent.getFileHandle(parts.at(-1));
 }
-async function writeExisting(root,path,content) {
-  const handle=await fileHandle(root,path),stream=await handle.createWritable();
+async function writeHandle(handle,content) {
+  const stream=await handle.createWritable();
   try {await stream.write(content);await stream.close();}
   catch(error){await stream.abort().catch(()=>{});throw error;}
 }
+async function checkState(root,file) {
+  if(file.operation==='create') {
+    let handle;
+    try {handle=await fileHandle(root,file.path);}
+    catch(error){if(error.name==='NotFoundError')return;throw error;}
+    if(handle)throw new Error(`${file.path} 已存在，不能作为新文件覆盖，请选择它后生成修改方案`);
+  } else if(await textHash((await readLocalFile(root,file.path)).content)!==file.before_sha) {
+    throw new Error(`${file.path} 已在本地改变，请重新导入再生成修改`);
+  }
+}
+async function createHandle(root,path,createdDirectories) {
+  const parts=path.split('/');let parent=root;
+  for(const [index,part] of parts.slice(0,-1).entries()) {
+    let child;
+    try {child=await parent.getDirectoryHandle(part);}
+    catch(error) {
+      if(error.name!=='NotFoundError')throw error;
+      child=await parent.getDirectoryHandle(part,{create:true});
+      createdDirectories.push({parent,name:part,path:parts.slice(0,index+1).join('/')});
+    }
+    parent=child;
+  }
+  await checkState(root,{path,operation:'create'});
+  const name=parts.at(-1),handle=await parent.getFileHandle(name,{create:true});
+  if((await handle.getFile()).size!==0)throw new Error(`${path} 在创建时已被其他程序写入，请重新生成方案`);
+  return {parent,name,handle};
+}
+export async function createLocalFile(root,path,content='') {
+  return applyReviewedEdits(root,[{path,operation:'create',before:null,before_sha:null,after:content,after_sha:await textHash(content)}]);
+}
 export async function applyReviewedEdits(root,files) {
-  if(!files.length||files.length>20||new Set(files.map(f=>f.path)).size!==files.length)throw new Error('修改方案文件列表无效');
+  if(!files.length||files.length>20||new Set(files.map(f=>f.path.toLowerCase())).size!==files.length)throw new Error('文件方案列表无效');
+  files=files.map(file=>({...file,operation:file.operation||'modify'}));
   if(await root.requestPermission({mode:'readwrite'})!=='granted')throw new Error('没有获得文件夹写入权限');
   for(const f of files){
-    if(!eligibleAgentFile(f.path)||await textHash(f.before)!==f.before_sha||await textHash(f.after)!==f.after_sha)throw new Error('修改方案校验失败');
-    if(await textHash((await readLocalFile(root,f.path)).content)!==f.before_sha)throw new Error(`${f.path} 已在本地改变，请重新导入再生成修改`);
+    if(!eligibleAgentFile(f.path)||!['create','modify'].includes(f.operation)||typeof f.after!=='string'
+      ||f.after.includes('\0')||new TextEncoder().encode(f.after).length>100000||await textHash(f.after)!==f.after_sha
+      ||(f.operation==='create'?(f.before!==null||f.before_sha!==null):(typeof f.before!=='string'||await textHash(f.before)!==f.before_sha)))throw new Error('文件方案校验失败');
+    await checkState(root,f);
   }
-  const written=[];
+  const written=[],createdDirectories=[];
   try {
     for(const f of files){
-      if(await textHash((await readLocalFile(root,f.path)).content)!==f.before_sha)throw new Error(`${f.path} 在写入前发生变化`);
-      await writeExisting(root,f.path,f.after);written.push(f);
+      await checkState(root,f);
+      const target=f.operation==='create'?await createHandle(root,f.path,createdDirectories):{handle:await fileHandle(root,f.path)};
+      written.push({...f,...target});
+      await writeHandle(target.handle,f.after);
       if(await textHash((await readLocalFile(root,f.path)).content)!==f.after_sha)throw new Error(`${f.path} 写入校验失败`);
     }
     return Object.fromEntries(files.map(f=>[f.path,f.after_sha]));
   }catch(error){
     const failed=[];
     for(const f of written.reverse())try {
-      if(await textHash((await readLocalFile(root,f.path)).content)!==f.after_sha)throw new Error('文件被其他程序修改');
-      await writeExisting(root,f.path,f.before);
+      const hash=await textHash((await readLocalFile(root,f.path)).content);
+      if(f.operation==='modify'&&hash===f.before_sha)continue;
+      if(hash!==f.after_sha&&!(f.operation==='create'&&hash===await textHash('')))throw new Error('文件被其他程序修改');
+      if(f.operation==='create')await f.parent.removeEntry(f.name);
+      else await writeHandle(f.handle,f.before);
     }catch{failed.push(f.path);}
+    for(const directory of createdDirectories.reverse())try{await directory.parent.removeEntry(directory.name);}catch{failed.push(directory.path);}
     throw new Error(`${error.message}。${failed.length?'这些文件未能恢复，请人工检查：'+failed.join('、'):'已恢复本次写入的文件。'}`);
   }
 }

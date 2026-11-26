@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Headphones, Link, Play, Pause, Plus, X, Save, Send, Loader2 } from 'lucide-react';
 import { api, fmtTime } from './api.js';
 
 const STATUS = { history: '历史消息 · 不自动回复', received: '待人工处理', draft: '待发送草稿', sending: '正在发送', sent: '已发送', uncertain: '结果未确认 · 请在微信核对', error: '生成失败' };
 
-export default function CustomerServicePanel({ sid, onClose }) {
+export default function CustomerServicePanel({ sid, onClose, inline=false }) {
   const [state, setState] = useState(null);
   const [form, setForm] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -49,7 +50,8 @@ export default function CustomerServicePanel({ sid, onClose }) {
     catch (e) { setError(e.message); }
     finally { setBusy(false); }
   };
-  return <section className="agent-panel cs-panel">
+  const autoBlockedReason = busy ? '正在处理操作，请稍候' : dirty ? '请先保存设置' : state?.running ? '请先暂停当前监听，再切换到自动回复' : !state?.connected ? '请先连接 / 读取' : '';
+  return <section className={`agent-panel cs-panel ${inline?'cs-inline':''}`}>
     <header className="ap-head"><span className="ap-title"><Headphones size={18} />客服 Agent</span>
       <span className="ap-desc">个人微信 · 本机客户端接待</span>
       <span className={`ap-status ${state?.running ? 'running' : ''}`}>{state?.running ? (state.mode === 'auto' ? '自动回复中' : '仅监听') : state?.connected ? '已连接 · 已暂停' : '未连接'}</span>
@@ -62,14 +64,16 @@ export default function CustomerServicePanel({ sid, onClose }) {
       <div className="cs-toolbar">
         <button className="chip-btn" disabled={busy || state.running} onClick={() => act('/config', form, 'PUT')}><Save size={14} />保存设置{dirty ? ' *' : ''}</button>
         <button className="chip-btn" disabled={busy || dirty || state.running || !form.target} onClick={() => act('/connect')}><Link size={14} />连接 / 读取</button>
+        {form.adapter !== 'uia' && <button className="chip-btn" disabled={busy || dirty || state.running || !form.target} onClick={() => act('/check')}><Link size={14} />检查识别</button>}
         <button className="chip-btn" disabled={busy || dirty || state.running || !state.connected} onClick={() => act('/start', { mode: 'draft' })}><Play size={14} />仅监听</button>
-        <button className="chip-btn cs-auto" disabled={busy || dirty || state.running || !state.connected || state.checks?.ready === false} onClick={() => act('/start', { mode: 'auto' })}><Send size={14} />开启自动回复</button>
+        <button className="chip-btn cs-auto" disabled={!!autoBlockedReason} title={autoBlockedReason || '启动时重新检查当前微信窗口'} onClick={() => act('/start', { mode: 'auto' })}><Send size={14} />开启自动回复</button>
         <button className="chip-btn" disabled={stopping || (!state.running && !cancellable)} onClick={pause}><Pause size={14} />{stopping ? '正在暂停…' : '暂停'}</button>
         {form.target === '文件传输助手' && <button className="chip-btn" disabled={busy || dirty || state.running || !state.connected} onClick={() => act('/self-test')}><Send size={14}/>向文件传输助手发送测试文字</button>}
         {busy && <Loader2 size={16} className="spin" />}
       </div>
       {state.error && <div className="folder-error" role="alert">{state.error}</div>}
-      {state.checks && <p className="cs-hint" style={{padding:'0 18px'}}>上次连接检查：{state.checks.message}</p>}
+      {autoBlockedReason && !busy && <p className="cs-hint" style={{padding:'0 18px'}}>自动回复尚未开启：{autoBlockedReason}。</p>}
+      {state.checks && <p className="cs-hint" style={{padding:'0 18px'}}>{state.checks.ready ? '识别检查：' : '检查未通过：'}{state.checks.message}</p>}
       <div className="cs-body">
         <div className="cs-settings">
           <p className="cs-hint">先在电脑微信中打开指定联系人的一对一聊天。连接后只处理新消息；关闭面板仍继续监听，结束接待请点“暂停”。</p>
@@ -88,6 +92,8 @@ export default function CustomerServicePanel({ sid, onClose }) {
             </div>)}
             <label className="field"><span className="field-label">未匹配时的回复（留空则交给人工）</span><textarea value={form.fallback} maxLength={1000} onChange={(e) => edit('fallback', e.target.value)} /></label>
             <label className="cs-check"><input type="checkbox" checked={form.use_ai} onChange={(e) => edit('use_ai', e.target.checked)} />启用 AI 回复</label>
+            {state.running && <p className="cs-hint">修改 AI 回复设置前，请先暂停客服。</p>}
+            {form.use_ai && state.ai_available === false && <p className="cs-hint">AI 服务尚未配置，请检查本机模型配置后再启动。</p>}
             <p className="cs-hint">启用后，未命中规则的客户消息、最近对话文字和下方知识会发送给项目已配置的模型服务。</p>
             {form.use_ai && <label className="field"><span className="field-label">客服知识（产品、价格、服务范围）</span><textarea rows={5} value={form.knowledge} maxLength={12000} onChange={(e) => edit('knowledge', e.target.value)} /></label>}
           </fieldset>
@@ -122,18 +128,22 @@ function Calibration({ preview, onClose, onApply }) {
   const rectangles = {...layout};
   if (start && end) rectangles[region] = [Math.min(start[0],end[0]),Math.min(start[1],end[1]),Math.max(start[0],end[0]),Math.max(start[1],end[1])];
   const [zoomLeft, zoomTop, zoomRight, zoomBottom] = rectangles[region];
-  return <div className="cs-calibration" role="dialog" aria-modal="true" aria-label="校准微信窗口">
+  return createPortal(<div className="cs-calibration" role="dialog" aria-modal="true" aria-label="校准微信窗口">
     <div className="cs-calibration-card"><header><h3>校准微信窗口</h3><button className="icon-btn" onClick={onClose} aria-label="关闭校准"><X size={18}/></button></header>
+      <div className="cs-calibration-body">
       <p className="cs-hint">检查四个区域。需要调整时，先选择区域，再在截图上拖动框选。标题仅包含联系人名；输入区不含底部工具栏。截图仅用于本地预览，不会保存或发送给模型。</p>
       <div className="cs-toolbar">{Object.entries(REGIONS).map(([key,label]) => <button key={key} className={`chip-btn ${region===key?'active':''}`} onClick={()=>setRegion(key)}>{label}</button>)}</div>
-      <div className="cs-region-zoom" aria-label={`${REGIONS[region]}放大预览`} role="img" style={{width:(zoomRight-zoomLeft)*2,height:Math.min(100,(zoomBottom-zoomTop)*2),backgroundImage:`url(${preview.image})`,backgroundSize:`${layout.width*2}px ${layout.height*2}px`,backgroundPosition:`-${zoomLeft*2}px -${zoomTop*2}px`}} />
+      <div className="cs-region-zoom" aria-label={`${REGIONS[region]}放大预览`} role="img">
+        <div className="cs-region-zoom-content" style={{width:(zoomRight-zoomLeft)*2,height:Math.min(100,(zoomBottom-zoomTop)*2),backgroundImage:`url(${preview.image})`,backgroundSize:`${layout.width*2}px ${layout.height*2}px`,backgroundPosition:`-${zoomLeft*2}px -${zoomTop*2}px`}} />
+      </div>
       <div className="cs-calibration-image" onPointerDown={(e)=>{ e.currentTarget.setPointerCapture(e.pointerId); setStart(position(e)); setEnd(position(e)); }} onPointerMove={(e)=>{if(start)setEnd(position(e));}} onPointerUp={finish} onPointerCancel={()=>{setStart(null);setEnd(null);}}>
         <img src={preview.image} draggable="false" alt="当前微信窗口校准预览" />
         {Object.entries(REGIONS).map(([key,label])=>{const [l,t,r,b]=rectangles[key];return <div key={key} className={`cs-region ${region===key?'selected':''}`} style={{left:`${l/layout.width*100}%`,top:`${t/layout.height*100}%`,width:`${(r-l)/layout.width*100}%`,height:`${(b-t)/layout.height*100}%`}}><span>{label}</span></div>;})}
       </div>
+      </div>
       <footer><span className="cs-hint">保持微信当前窗口大小，确认后还需保存设置。</span><button className="chip-btn" onClick={()=>onApply(layout)}><Save size={14}/>使用这些区域</button></footer>
     </div>
-  </div>;
+  </div>, document.body);
 }
 
 function Message({ message, disabled, onDraft, onSend, onResolve }) {

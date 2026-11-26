@@ -16,13 +16,49 @@ class DesktopError(RuntimeError):
 
 class NotSentError(DesktopError):
     """The send action definitely did not reach the irreversible click."""
-    pass
+
+
+def desktop_status():
+    """Report desktop visibility without reading windows or changing focus."""
+    if os.name != 'nt':
+        return {'available': False, 'message': '个人微信接入需要 Windows 桌面环境'}
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL('user32', use_last_error=True)
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    user32.GetProcessWindowStation.restype = wintypes.HANDLE
+    user32.GetThreadDesktop.argtypes = [wintypes.DWORD]
+    user32.GetThreadDesktop.restype = wintypes.HANDLE
+    user32.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                                wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+    def object_name(handle):
+        buffer = ctypes.create_unicode_buffer(256)
+        needed = wintypes.DWORD()
+        if user32.GetUserObjectInformationW(handle, 2, buffer, ctypes.sizeof(buffer), ctypes.byref(needed)):
+            return buffer.value
+        return ''
+
+    station = object_name(user32.GetProcessWindowStation())
+    desktop = object_name(user32.GetThreadDesktop(kernel32.GetCurrentThreadId()))
+    if station.lower() != 'winsta0' or desktop.lower() != 'default':
+        return {'available': False,
+                'message': '后台无法访问你当前的桌面。请关闭此后台，在电脑桌面上双击 start_project.cmd 重新启动，再连接微信。'}
+    return {'available': True, 'message': '后台可访问当前桌面'}
+
+
+def require_interactive_desktop():
+    status = desktop_status()
+    if not status['available']:
+        raise DesktopError(status['message'])
 
 
 class WeChatDesktop:
     def _chat(self, target):
         if os.name != 'nt':
             raise DesktopError('个人微信接入需要 Windows 桌面环境')
+        require_interactive_desktop()
         try:
             import psutil
             from pywinauto import Desktop

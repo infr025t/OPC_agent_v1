@@ -110,6 +110,12 @@ export function AnalysisModal({ analysis, analyzing, onClose }) {
                 <Md text={analysis.suggestions.map((r) => `1. ${r}`).join("\n")} />
               </section>
 
+              {analysis.personal?.strengths && <section className="an-block">
+                <h3><Sparkles size={15} /> 个人特长与分工建议</h3>
+                <p className="an-para" style={{whiteSpace:'pre-wrap'}}>{analysis.personal.strengths}</p>
+                <Md text={analysis.personal.suggestions.map((r) => `- ${r}`).join("\n")} />
+              </section>}
+
               <p className="an-disclaimer">⚠ {analysis.disclaimer}</p>
             </>
           )}
@@ -173,6 +179,12 @@ export function ProfileModal({ profile, onClose, onSaved }) {
               </label>
             ))}
           </div>
+          <label className="field">
+            <span className="field-label">个人特长（选填）</span>
+            <textarea rows={3} maxLength={2000} value={form.strengths || ""} onChange={set("strengths")}
+              placeholder="填写擅长的技能、熟练程度和实际经历，例如摄影、编程、销售或社团运营。" />
+            <span className="cs-hint">保存后重新分析，并用于后续 Agent 的任务规划和建议。</span>
+          </label>
           <label className="field">
             <span className="field-label">创业背景信息 <em>*</em></span>
             <textarea rows={4} value={form.background || ""} onChange={set("background")} />

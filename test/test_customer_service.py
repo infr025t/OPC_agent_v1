@@ -120,6 +120,26 @@ class CustomerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.agent.running)
         self.assertIsNone(self.coordinator.owner)
 
+    async def test_readiness_check_never_prepares_reads_messages_or_sends(self):
+        self.driver.prepare = lambda target: self.fail('check must not focus or scroll')
+        self.driver.snapshot = lambda target: self.fail('check must not change the message baseline')
+        self.driver.diagnose = lambda target: {'ready': True, 'send_button':'pending_draft', 'message':'待填写草稿后核验'}
+        await self.agent.check_readiness()
+        self.assertEqual(self.agent.checks['send_button'], 'pending_draft')
+        self.assertFalse(self.agent.connected)
+        self.assertFalse(self.agent.running)
+        self.assertEqual(self.driver.sent, [])
+        self.assertEqual(self.agent.store.messages(), [])
+        self.assertIsNone(self.coordinator.owner)
+
+    async def test_fresh_auto_start_replaces_stale_readiness(self):
+        self.agent.checks = {'ready': False, 'message':'旧按钮识别失败'}
+        self.driver.diagnose = lambda target: {'ready': True, 'send_button':'pending_draft'}
+        await self.agent.start('auto')
+        self.assertTrue(self.agent.running)
+        self.assertTrue(self.agent.checks['ready'])
+        self.assertEqual(self.driver.sent, [])
+
     async def test_config_and_inbox_survive_restart_without_autostart(self):
         await self.agent.save_config(self.agent.config)
         await self.agent.connect()
@@ -327,6 +347,10 @@ class CustomerAPITests(unittest.TestCase):
                 self.assertEqual(client.post(url + '/connect', json={}, headers=headers).status_code, 200)
                 connected = client.get(url, headers=headers).json()
                 self.assertTrue(connected['connected'])
+                session.customer.driver.diagnose = lambda target: {'ready':True,'send_button':'pending_draft'}
+                checked = client.post(url+'/check',json={},headers=headers)
+                self.assertEqual(checked.status_code,200)
+                self.assertEqual(checked.json()['checks']['send_button'],'pending_draft')
                 ident = connected['messages'][0]['id']
                 staged = client.post(url + f'/messages/{ident}/draft', json={'text': '人工回复'}, headers=headers)
                 self.assertEqual(staged.status_code, 200)

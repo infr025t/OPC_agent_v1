@@ -5,14 +5,17 @@ import AgentPanel, { AGENT_META } from "./AgentPanel.jsx";
 import FolderWorkspace from "./FolderWorkspace.jsx";
 import CustomerServicePanel from "./CustomerServicePanel.jsx";
 import BusinessPanel from './BusinessPanel.jsx';
+import ChatPanel from './ChatPanel.jsx';
 import { AnalysisModal, ProfileModal } from "./Modals.jsx";
 import {
   Sparkles, BarChart3, FilePenLine, Home, FileText, Megaphone, Code2, CalendarDays,
-  Download, Loader2, Bot, Target, MapPin, School, FolderTree, Activity, Wifi, WifiOff, BriefcaseBusiness,
+  Download, Loader2, Bot, Target, MapPin, School, FolderTree, Activity, Wifi, WifiOff, BriefcaseBusiness, MessageSquareText, Headphones,
 } from "lucide-react";
 
 const LEFT_TABS = [
   { key: "business", label: "经营中心", icon: BriefcaseBusiness },
+  { key: "chat", label: "AI 聊天", icon: MessageSquareText },
+  { key: "customer", label: "客服 Agent", icon: Headphones },
   { key: "overview", label: "总览", icon: Home },
   { key: "plan", label: "计划文档", icon: FileText },
   { key: "sale", label: "营销工作区", icon: Megaphone },
@@ -47,8 +50,12 @@ export default function Workspace({ sid, onReset }) {
     setUnread((u) => ({ ...u, [key]: 0 }));
   };
   const closeAgent = () => {
-    activeAgentRef.current = null;
+    activeAgentRef.current = leftTab==='customer'?'customer':null;
     setActiveAgent(null);
+  };
+  const navigateMain = (key) => {
+    closeAgent();setLeftTab(key);activeAgentRef.current=key==='customer'?'customer':null;
+    if(key==='customer')setUnread(old=>({...old,customer:0}));
   };
 
   const profile = session?.profile || null;
@@ -164,6 +171,7 @@ export default function Workspace({ sid, onReset }) {
 
   // ---------- 交互 ----------
   const toggleAgent = (key) => {
+    if(key==='customer'){navigateMain('customer');return;}
     if (activeAgent === key) {
       closeAgent();
     } else {
@@ -204,6 +212,10 @@ export default function Workspace({ sid, onReset }) {
     switch (leftTab) {
       case 'business':
         return <BusinessPanel sid={sid}/>;
+      case 'chat':
+        return <ChatPanel key={sid} sid={sid}/>;
+      case 'customer':
+        return <CustomerServicePanel key={sid} sid={sid} inline onClose={()=>navigateMain('business')}/>;
       case "overview":
         return <Overview session={session} plan={plan} analysis={analysis} logs={logs} />;
       case "plan":
@@ -245,7 +257,7 @@ export default function Workspace({ sid, onReset }) {
           </span>
         </div>
         <div className="top-actions">
-          {session.analysis_error && <span role="alert" className="ob-error">{session.analysis_error}</span>}
+          {session.analysis_error && <span role="alert" className="ob-error" title={session.analysis_error}>{session.analysis_error}</span>}
           {analyzing && (
             <span className="analyzing-chip">
               <Loader2 size={13} className="spin" /> {analysisMsg || "正在分析…"}
@@ -258,15 +270,16 @@ export default function Workspace({ sid, onReset }) {
 
       <div className="ws-body">
         {/* 左侧纵向标签：工作区选择 */}
-        <nav className="side-rail">
+        <nav className="side-rail" aria-label="主导航">
           {LEFT_TABS.map((t) => (
             <Tip key={t.key} label={t.label} side="right">
               <button
                 className={`rail-btn ${leftTab === t.key ? "active" : ""}`}
-                onClick={() => setLeftTab(t.key)}
+                onClick={() => navigateMain(t.key)}
                 aria-label={t.label}
               >
                 <t.icon size={20} />
+                <span className="rail-label">{t.label}</span>
               </button>
             </Tip>
           ))}
@@ -283,7 +296,6 @@ export default function Workspace({ sid, onReset }) {
       </div>
 
       {/* Agent 窗口（底部标签打开） */}
-      {activeAgent === 'customer' && <CustomerServicePanel key={sid} sid={sid} onClose={closeAgent} />}
       {activeAgent && activeAgent !== 'customer' && (
         <AgentPanel
           agentKey={activeAgent}
@@ -303,13 +315,15 @@ export default function Workspace({ sid, onReset }) {
           return (
             <Tip key={k} label={meta.desc} side="top">
               <button
-                className={`agent-tab ${activeAgent === k ? "active" : ""}`}
+                className={`agent-tab ${activeAgent === k || k==='customer'&&leftTab==='customer' ? "active" : ""}`}
                 onClick={() => toggleAgent(k)}
+                aria-label={meta.name}
+                aria-pressed={activeAgent===k||k==='customer'&&leftTab==='customer'}
               >
                 <span className="agent-ic">
                   <meta.icon size={18} />
                 </span>
-                <span className="agent-name">{meta.name}</span>
+                <span className="agent-name">{meta.name.replace(' Agent','')}<span className="agent-suffix"> Agent</span></span>
                 {running[k] && <span className="pulse-dot" title="运行中" />}
                 {unread[k] > 0 && activeAgent !== k && <span className="badge">{unread[k] > 99 ? "99+" : unread[k]}</span>}
               </button>

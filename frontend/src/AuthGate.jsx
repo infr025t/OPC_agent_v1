@@ -31,14 +31,23 @@ export default function AuthGate({ children }) {
     catch(e){setError(e.message);}
   };
   if(loading)return <div className="ws-loading"><Loader2 className="spin"/>正在恢复登录…</div>;
-  if(account)return <><div className="account-bar"><span>账号：{account.user.username}</span><button onClick={logout}>退出登录</button>{error&&<span role="alert">{error}</span>}</div>{children(account)}</>;
-  return <main className="auth-page"><form className="auth-card" onSubmit={submit}>
-    <Sparkles size={32}/><h1>OPC 创业智伴</h1><p>{register?'创建账号，保存你的经营记录':'登录后继续经营工作'}</p>
-    <label>账号<input autoComplete="username" value={username} minLength={2} maxLength={60} required onChange={e=>setUsername(e.target.value)}/></label>
-    <label>密码<input type="password" autoComplete={register?'new-password':'current-password'} value={password} minLength={8} maxLength={200} required onChange={e=>setPassword(e.target.value)}/></label>
-    {error&&<p className="folder-error" role="alert">{error}</p>}
-    <button className="primary-btn" disabled={busy}>{busy?'处理中…':register?'注册并登录':'登录'}</button>
-    <button type="button" className="chip-btn" disabled={busy} onClick={()=>{setRegister(!register);setError('');}}>{register?'已有账号，去登录':'没有账号，创建账号'}</button>
-    <small>密码以摘要保存在本机；登录有效期30天。首次创建的账号会接收旧版本的本机工作区，之后的账号相互隔离。</small>
-  </form></main>;
+  if(account)return <><div className="account-bar"><span>当前账号 <strong>{account.user.username}</strong></span><button type="button" onClick={logout}>退出登录</button>{error&&<span role="alert">{error}</span>}</div>{children(account)}</>;
+  return <main className="auth-page"><div className="auth-shell">
+    <div className="auth-brand"><span className="auth-brand-mark"><Sparkles size={22}/></span><span>OPC 创业智伴</span></div>
+    <form className="auth-card" onSubmit={submit}>
+      <span className="auth-eyebrow">让创业工作更有条理</span>
+      <h1>{register?'创建账号':'欢迎回来'}</h1>
+      <p className="auth-description">{register?'注册后即可保存项目和经营记录':'登录后继续管理你的项目和工作区'}</p>
+      <div className="auth-switch" role="group" aria-label="登录或注册">
+        <button type="button" className={!register?'active':''} aria-pressed={!register} disabled={busy} onClick={()=>{setRegister(false);setError('');}}>登录</button>
+        <button type="button" className={register?'active':''} aria-pressed={register} disabled={busy} onClick={()=>{setRegister(true);setError('');}}>注册</button>
+      </div>
+      <label className="auth-field">账号<input autoComplete="username" value={username} minLength={2} maxLength={60} required placeholder="输入账号" onChange={e=>setUsername(e.target.value)}/></label>
+      <label className="auth-field">密码<input type="password" autoComplete={register?'new-password':'current-password'} value={password} minLength={8} maxLength={200} required placeholder="至少 8 位" onChange={e=>setPassword(e.target.value)}/></label>
+      {error&&<p className="folder-error" role="alert">{error}</p>}
+      <button className="primary-btn auth-submit" type="submit" disabled={busy}>{busy?'处理中…':register?'注册并登录':'登录'}</button>
+      <small className="auth-note">密码以摘要保存在本机，登录有效期 30 天。每个账号的项目与工作区相互隔离。</small>
+    </form>
+    <p className="auth-footer">从想法到落地，集中管理每一步。</p>
+  </div></main>;
 }

@@ -6,6 +6,14 @@ FastAPI + WebSocket + 多 Agent 编排：
 """
 from __future__ import annotations
 
+import sys
+
+# Windows 文件双击先走启动器；系统 Python 无需安装后端依赖。
+if __name__ == "__main__" and sys.platform == "win32":
+    from desktop_launcher import launch
+
+    raise SystemExit(launch())
+
 import asyncio
 import re
 import uuid
@@ -30,6 +38,7 @@ from core.auth import ACCOUNTS, COOKIE, same_origin, auth_router
 from core.business import BusinessStore, TASK_CONTEXT, USAGE_CONTEXT, Task
 from core.workflow import file_state, complete_run, sync_plan, profile_fingerprint
 from core.business_api import business_router, restore_router
+from core.chat_api import chat_router
 
 @asynccontextmanager
 async def lifespan(app):
@@ -76,7 +85,10 @@ async def require_account(request: Request, call_next):
             match = re.match(r'^/api/session/([^/]+)',request.url.path)
             if match and re.fullmatch('[0-9a-f]{10}',match[1]) and not ACCOUNTS.owns(match[1],user['id']):
                 return JSONResponse({'detail':'工作区不存在或不属于当前账号'},status_code=404)
-    return await call_next(request)
+    response = await call_next(request)
+    if response.headers.get('content-type','').startswith('text/html'):
+        response.headers['Cache-Control'] = 'no-cache'
+    return response
 
 app.include_router(auth_router())
 LLM_CLIENT = LLM()
@@ -108,6 +120,7 @@ class Session:
         self.analysis_task = None
         self.profile_lock = asyncio.Lock()
         self.customer = None
+        self.chat_active = None
         self.running: set = set()
         self.llm = LLM_CLIENT
         self.business = BusinessStore(self.ws)
@@ -303,6 +316,7 @@ class ProfileIn(BaseModel):
     district: str = Field(min_length=1)
     direction: str = Field(min_length=1)
     background: str = Field(min_length=1)
+    strengths: str = Field(default='', max_length=2000)
 
 
 class RunIn(BaseModel):
@@ -408,7 +422,10 @@ async def download_calendar(sid: str) -> Response:
 
 @app.get("/api/health")
 async def health() -> Dict[str, Any]:
-    return {"ok": True, "llm": LLM_CLIENT.provider_name}
+    from core.wechat_desktop import desktop_status
+    return {"ok": True, "llm": LLM_CLIENT.provider_name,
+            "desktop": desktop_status(),
+            "features": ["ai_chat", "local_file_creation", "customer_service", "customer_preflight", "desktop_status"]}
 
 
 # ---------------------------------------------------------------------------
@@ -459,6 +476,7 @@ async def ws_endpoint(websocket: WebSocket, sid: str):
 app.include_router(support_router(get_session))
 app.include_router(business_router(get_session,spawn_agent,ACTIVE_JOBS))
 app.include_router(restore_router(get_session))
+app.include_router(chat_router(get_session))
 
 # 生产模式：若前端已构建（frontend/dist），由后端直接托管静态页面
 _DIST_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"

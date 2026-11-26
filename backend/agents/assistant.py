@@ -228,4 +228,8 @@ class AssistantAgent(BaseAgent):
             "",
             "- 关键节点已生成 `calendar/key_nodes.ics`，可在「关键节点」页下载并导入手机日历（自动提前 1 天提醒）",
         ]
+        if profile.get('strengths'):
+            lines += ['', '## 个人特长与任务分工', '', profile['strengths'], '',
+                      '仅将与当前方向相关的特长用于分工；先完成小任务验证能力和工作量，缺少的能力通过学习或合作补齐。']
+            lines += ['- ' + item for item in (self.analysis or {}).get('personal', {}).get('suggestions', [])]
         return "\n".join(lines) + "\n"
