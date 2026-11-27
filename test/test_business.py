@@ -11,6 +11,7 @@ import threading
 import unittest
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -241,6 +242,25 @@ class BusinessTests(unittest.TestCase):
   self.store.allow_ai();self.store.put('usage',{'total_tokens':20,'status':'ok'})
   with self.assertRaises(ValueError):self.store.allow_ai()
   self.assertEqual(self.store.metrics()['ai_tokens'],20)
+ def test_costs_uses_project_local_day_and_reported_usage(self):
+  self.client.put(self.base+'/limits',json={'daily_calls':10,'daily_tokens':1000})
+  self.store.put('usage',{'status':'ok','usage_reported':True,'prompt_tokens':840,'completion_tokens':140,'total_tokens':980})
+  self.store.put('usage',{'status':'ok','total_tokens':20})
+  self.store.put('usage',{'status':'failed','usage_reported':False})
+  self.store.put('usage',{'status':'pending'})
+  past=self.store.put('usage',{'status':'ok','usage_reported':True,'total_tokens':5000})
+  midnight=datetime.now().replace(hour=0,minute=0,second=0,microsecond=0)
+  with self.store.db() as db:
+   db.execute("UPDATE records SET created=? WHERE kind='usage' AND id=?",(midnight.timestamp()-1,past['id']))
+  response=self.client.get(self.base+'/costs')
+  self.assertEqual(response.status_code,200)
+  result=response.json()
+  self.assertEqual(result['limits']['daily_tokens'],1000)
+  self.assertEqual(result['usage'],{'date':midnight.date().isoformat(),'calls':4,'reported_calls':2,
+   'pending_calls':1,'unreported_calls':1,'input_tokens':840,'output_tokens':140,'total_tokens':1000})
+  with self.assertRaises(ValueError):
+   self.store.allow_ai()
+  self.assertEqual(TestClient(main.app).get(self.base+'/costs').status_code,401)
  def test_customer_confirmed_price_and_sensitive_handoff(self):
   self.fixture_product()
   agent=object.__new__(CustomerServiceAgent);agent.session=self.session;agent.config=SupportConfig(rules=[{'keyword':'退款','reply':'已经退款'}])

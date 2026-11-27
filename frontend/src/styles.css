@@ -342,6 +342,30 @@ textarea { resize: vertical; }
 
 /* 主内容 */
 .ws-main { flex: 1; min-width: 0; overflow: auto; padding: 24px; }
+.service-page { max-width: 1180px; margin: 0 auto; padding-bottom: 18px; }
+.service-page-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; margin-bottom: 20px; }
+.service-page-head h2, .service-card h3 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.service-page-head h2 { font-size: 22px; }
+.service-page-head h2 svg, .service-card h3 svg { color: var(--accent); flex-shrink: 0; }
+.service-page-head p, .service-note { color: var(--sub); font-size: 13px; line-height: 1.65; }
+.service-page-head p { margin: 6px 0 0; }
+.service-grid, .cost-grid, .cost-metrics { display: grid; gap: 12px; }
+.service-grid, .cost-metrics { grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
+.cost-grid { grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); margin-top: 12px; }
+.service-card, .cost-section { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+.service-card { display: flex; flex-direction: column; align-items: flex-start; }
+.service-card h3, .cost-section h3 { font-size: 15px; margin: 0 0 8px; }
+.service-card p, .cost-section p { font-size: 13px; line-height: 1.65; margin: 0 0 10px; }
+.service-card .service-note { flex: 1; }
+.service-card .chip-btn, .cost-section .chip-btn { margin-top: 4px; }
+.cost-metrics { margin: 14px 0; }
+.cost-metrics > div { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+.cost-metrics dt { color: var(--sub); font-size: 12px; }
+.cost-metrics dd { margin: 6px 0 0; font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+@media (max-height: 665px) {
+  .side-rail { overflow-y: auto; scrollbar-width: thin; }
+  .side-rail .tip-wrap::after, .side-rail .tip-wrap::before { display: none; }
+}
 .pane { display: flex; flex-direction: column; height: 100%; }
 .pane-head {
   display: flex; align-items: center; gap: 8px;

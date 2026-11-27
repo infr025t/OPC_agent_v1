@@ -7,7 +7,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -342,11 +342,36 @@ class BusinessStore:
     def usage(self, data):
         self.put('usage',data)
 
+    def ai_limits(self):
+        return self.get('settings', 'limits') or {'daily_calls': 200, 'daily_tokens': 1000000}
+
+    def daily_ai_usage(self):
+        start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        end = start + timedelta(days=1)
+        with self.db() as db:
+            records = [json.loads(row['data']) for row in db.execute(
+                "SELECT data FROM records WHERE kind='usage' AND created>=? AND created<?",
+                (start.timestamp(), end.timestamp()),
+            )]
+        # Old projects stored token counts before recording the provider flag.
+        reported = [record for record in records if record.get('status') != 'pending'
+                    and record.get('usage_reported', record.get('total_tokens', 0) > 0)]
+        pending = sum(record.get('status') == 'pending' for record in records)
+        return {
+            'date': start.date().isoformat(),
+            'calls': len(records),
+            'reported_calls': len(reported),
+            'pending_calls': pending,
+            'unreported_calls': len(records) - len(reported) - pending,
+            'input_tokens': sum(record.get('prompt_tokens', 0) for record in reported),
+            'output_tokens': sum(record.get('completion_tokens', 0) for record in reported),
+            'total_tokens': sum(record.get('total_tokens', 0) for record in reported),
+        }
+
     def allow_ai(self):
-        settings = self.get('settings','limits') or {'daily_calls':200,'daily_tokens':1000000}
-        today = datetime.now().date()
-        usage = [u for u in self.list('usage',10000) if datetime.fromtimestamp(u['created']).date()==today]
-        if len(usage)>=settings['daily_calls'] or sum(u.get('total_tokens',0) for u in usage)>=settings['daily_tokens']:
+        settings = self.ai_limits()
+        usage = self.daily_ai_usage()
+        if usage['calls'] >= settings['daily_calls'] or usage['total_tokens'] >= settings['daily_tokens']:
             self.notification('今日 AI 调用预算已达上限，请人工调整或明日继续',level='urgent')
             raise ValueError('今日 AI 调用预算已达上限')
 

@@ -6,14 +6,17 @@ import FolderWorkspace from "./FolderWorkspace.jsx";
 import CustomerServicePanel from "./CustomerServicePanel.jsx";
 import BusinessPanel from './BusinessPanel.jsx';
 import ChatPanel from './ChatPanel.jsx';
+import { CostPanel, ServiceMenu } from './Services.jsx';
 import { AnalysisModal, ProfileModal } from "./Modals.jsx";
 import {
   Sparkles, BarChart3, FilePenLine, Home, FileText, Megaphone, Code2, CalendarDays,
-  Download, Loader2, Bot, Target, MapPin, School, FolderTree, Activity, Wifi, WifiOff, BriefcaseBusiness, MessageSquareText, Headphones,
+  Download, Loader2, Bot, Target, MapPin, School, FolderTree, Activity, Wifi, WifiOff, BriefcaseBusiness, MessageSquareText, Headphones, LayoutGrid, CircleDollarSign,
 } from "lucide-react";
 
 const LEFT_TABS = [
+  { key: "services", label: "服务菜单", icon: LayoutGrid },
   { key: "business", label: "经营中心", icon: BriefcaseBusiness },
+  { key: "costs", label: "成本说明", icon: CircleDollarSign },
   { key: "chat", label: "AI 聊天", icon: MessageSquareText },
   { key: "customer", label: "客服 Agent", icon: Headphones },
   { key: "overview", label: "总览", icon: Home },
@@ -32,6 +35,7 @@ export default function Workspace({ sid, onReset }) {
   const [session, setSession] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [leftTab, setLeftTab] = useState("business");
+  const [businessTab, setBusinessTab] = useState("overview");
   const [activeAgent, setActiveAgent] = useState(null);
   const [logs, setLogs] = useState({ assistant: [], marketing: [], developer: [] });
   const [unread, setUnread] = useState({ assistant: 0, marketing: 0, developer: 0 });
@@ -53,7 +57,8 @@ export default function Workspace({ sid, onReset }) {
     activeAgentRef.current = leftTab==='customer'?'customer':null;
     setActiveAgent(null);
   };
-  const navigateMain = (key) => {
+  const navigateMain = (key, section = 'overview') => {
+    if (key === 'business') setBusinessTab(section);
     closeAgent();setLeftTab(key);activeAgentRef.current=key==='customer'?'customer':null;
     if(key==='customer')setUnread(old=>({...old,customer:0}));
   };
@@ -211,7 +216,12 @@ export default function Workspace({ sid, onReset }) {
   const renderMain = () => {
     switch (leftTab) {
       case 'business':
-        return <BusinessPanel sid={sid}/>;
+        return <BusinessPanel key={businessTab} sid={sid} initialTab={businessTab}
+          onOpenCosts={() => navigateMain('costs')}/>;
+      case 'services':
+        return <ServiceMenu onNavigate={navigateMain} onOpenAssistant={() => openAgent('assistant')}/>;
+      case 'costs':
+        return <CostPanel key={sid} sid={sid} onNavigate={navigateMain}/>;
       case 'chat':
         return <ChatPanel key={sid} sid={sid}/>;
       case 'customer':
@@ -277,6 +287,8 @@ export default function Workspace({ sid, onReset }) {
                 className={`rail-btn ${leftTab === t.key ? "active" : ""}`}
                 onClick={() => navigateMain(t.key)}
                 aria-label={t.label}
+                aria-current={leftTab === t.key ? "page" : undefined}
+                title={t.label}
               >
                 <t.icon size={20} />
                 <span className="rail-label">{t.label}</span>
@@ -285,7 +297,7 @@ export default function Workspace({ sid, onReset }) {
           ))}
           <div className="rail-spacer" />
           <Tip label="重新录入背景（返回一级页面）" side="right">
-            <button className="rail-btn subtle" onClick={onReset} aria-label="重新录入">
+            <button className="rail-btn subtle" onClick={onReset} aria-label="重新录入" title="重新录入背景">
               <FilePenLine size={18} />
             </button>
           </Tip>

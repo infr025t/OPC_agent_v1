@@ -96,7 +96,7 @@ def business_router(get_session, spawn, active_jobs):
     def state(sid: str):
         store = service(sid)
         result = store.state()
-        result['limits'] = store.get('settings','limits') or {'daily_calls':200,'daily_tokens':1000000}
+        result['limits'] = store.ai_limits()
         current=profile_fingerprint(store.ws.load_profile())
         for task in result['tasks']:
             task['stale']=bool(task.get('profile_fingerprint') and task['profile_fingerprint']!=current)
@@ -105,6 +105,16 @@ def business_router(get_session, spawn, active_jobs):
         for row in result['edits']:
             row['files'] = [dict(path=f['path'],before_sha=f['before_sha'],after_sha=f['after_sha']) for f in row.get('files',[])]
         return result
+
+    @router.get('/costs')
+    def costs(sid: str):
+        session = get_session(sid)
+        return {
+            'model': session.llm.provider_name,
+            'ai_available': session.llm.available,
+            'limits': session.business.ai_limits(),
+            'usage': session.business.daily_ai_usage(),
+        }
 
     @router.get('/records/{kind}/{ident}')
     def get_record(sid: str,kind: str,ident: str):
